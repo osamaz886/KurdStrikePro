@@ -1,0 +1,35 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip project
+        run: unzip -q "$(ls *.zip | head -1)" -d proj
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build web game
+        working-directory: proj
+        run: |
+          npm install --no-audit --no-fund --legacy-peer-deps
+          npx vite build
+          mkdir -p android-app/app/src/main/assets
+          cp -r dist/. android-app/app/src/main/assets/
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build APK
+        working-directory: proj/android-app
+        run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KurdStrikePro-APK
+          path: proj/android-app/app/build/outputs/apk/debug/*.apk
