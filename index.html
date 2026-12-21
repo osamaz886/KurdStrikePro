@@ -105,6 +105,7 @@ font-family:"Vazirmatn",system-ui,"Noto Naskh Arabic","Noto Sans Arabic",Tahoma,
       <button class="opt sel" data-m="0">یەکەم بۆ ٥</button>
       <button class="opt" data-m="1">کوشتنی بێ سنوور</button>
       <button class="opt" data-m="2">بۆمب / پووچەڵکردنەوە</button>
+      <button class="opt" data-m="4">باتڵ ڕۆیاڵ (پۆبجی)</button>
     </div>
   </div>
 
@@ -154,32 +155,27 @@ function resize(){
   cv.width=W;cv.height=H;
   cv.style.width=innerWidth+'px';cv.style.height=innerHeight+'px';
   img=ctx.createImageData(W,H);buf=new Uint32Array(img.data.buffer);zbuf=new Float32Array(W);
+  ctx.imageSmoothingEnabled=false;
   scale=innerHeight/H;
 }
 window.addEventListener('resize',resize);resize();
 
 /* ========== MAP ========== */
-const N=24;
-const map=new Uint8Array(N*N);
+let N=24;
+let map=new Uint8Array(N*N);
 function fill(x,y,w,h,t){for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)if(i>=0&&j>=0&&i<N&&j<N)map[j*N+i]=t}
 
 function buildMap(){
   map.fill(0);
-  // outer walls
   fill(0,0,N,1,1);fill(0,N-1,N,1,1);fill(0,0,1,N,1);fill(N-1,0,1,N,1);
-  // buildings / cover
   fill(3,5,5,3,2);fill(16,5,5,3,2);
   fill(3,16,5,3,2);fill(16,16,5,3,2);
   fill(1,10,5,3,4);fill(18,10,5,3,4);
   fill(9,4,6,2,2);fill(9,18,6,2,2);
-  // center plaza
   fill(10,10,4,4,3);
-  // pillars
   fill(7,7,1,1,3);fill(16,7,1,1,3);fill(7,16,1,1,3);fill(16,16,1,1,3);
   fill(4,12,1,1,3);fill(19,12,1,1,3);
-  // alleys
   fill(11,0,2,3,1);fill(11,21,2,3,1);
-  // spawn protection walls
   fill(5,21,1,1,1);fill(18,21,1,1,1);fill(5,2,1,1,1);fill(18,2,1,1,1);
 }
 buildMap();
@@ -187,6 +183,72 @@ buildMap();
 const openCells=[];
 function rebuildOpen(){openCells.length=0;for(let j=0;j<N;j++)for(let i=0;i<N;i++)if(!map[j*N+i])openCells.push([i+.5,j+.5])}
 rebuildOpen();
+
+function setMapSize(n){
+  N=n;map=new Uint8Array(N*N);
+  bfPrev=new Int16Array(N*N);bfQ=new Int16Array(N*N);
+}
+
+function buildBRMap(){
+  setMapSize(40);
+  map.fill(0);
+  fill(0,0,N,1,1);fill(0,N-1,N,1,1);fill(0,0,1,N,1);fill(N-1,0,1,N,1);
+
+  const rects=[];
+  const overlaps=(x,y,w,h)=>{
+    if(x<2||y<2||x+w>N-2||y+h>N-2)return true;
+    for(const r of rects) if(x<=r.x+r.w+1&&x+w+1>=r.x&&y<=r.y+r.h+1&&y+h+1>=r.y)return true;
+    return false;
+  };
+  let made=0;
+  for(let t=0;t<500&&made<44;t++){
+    const big=Math.random()<0.28;
+    const w=(big?5:3)+Math.floor(Math.random()*(big?4:3));
+    const h=(big?5:3)+Math.floor(Math.random()*(big?4:3));
+    const x=3+Math.floor(Math.random()*(N-6-w));
+    const y=3+Math.floor(Math.random()*(N-6-h));
+    if(overlaps(x,y,w,h))continue;
+    rects.push({x,y,w,h});made++;
+    const type=1+Math.floor(Math.random()*4);
+    if(Math.random()<0.68&&w>=3&&h>=3){
+      for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++){
+        if(i===x||j===y||i===x+w-1||j===y+h-1)map[j*N+i]=type;
+      }
+      const d=1+Math.floor(Math.random()*2);
+      for(let k=0;k<d;k++){
+        const side=Math.floor(Math.random()*4);
+        let dx,dy;
+        if(side===0){dx=x+1+Math.floor(Math.random()*(w-2));dy=y}
+        else if(side===1){dx=x+1+Math.floor(Math.random()*(w-2));dy=y+h-1}
+        else if(side===2){dx=x;dy=y+1+Math.floor(Math.random()*(h-2))}
+        else{dx=x+w-1;dy=y+1+Math.floor(Math.random()*(h-2))}
+        map[dy*N+dx]=0;
+      }
+    } else fill(x,y,w,h,type);
+  }
+  // درەخت/بوش
+  for(let i=0;i<150;i++){
+    const x=2+Math.floor(Math.random()*(N-4)),y=2+Math.floor(Math.random()*(N-4));
+    if(!map[y*N+x])map[y*N+x]=5;
+  }
+  // cell-ەکانی گەیشتوو
+  let start=-1;
+  for(let i=0;i<N*N;i++)if(!map[i]){start=i;break}
+  const seen=new Uint8Array(N*N),q=[];seen[start]=1;q.push(start);
+  for(let h=0;h<q.length;h++){
+    const c=q[h],cx=c%N,cy=(c/N)|0;
+    for(const d of BF_D){
+      const nx=cx+d[0],ny=cy+d[1];
+      if(nx<0||ny<0||nx>=N||ny>=N)continue;
+      const n=ny*N+nx;
+      if(!map[n]&&!seen[n]){seen[n]=1;q.push(n)}
+    }
+  }
+  for(let i=0;i<N*N;i++)if(!map[i]&&!seen[i])map[i]=1;
+  const cells=[];
+  for(const c of q)cells.push([c%N+0.5,((c/N)|0)+0.5]);
+  return cells;
+}
 
 /* ========== TEXTURES (improved procedural) ========== */
 let seed=42;
@@ -205,6 +267,9 @@ const TEX=[null,
   mk((x,y)=>{const n=rnd()*12|0;let r=78+n,g=90+n,b=108+n;if((y&15)===0){r-=28;g-=28;b-=28}
     if((x&15)<3&&(y&15)<3){r+=55;g+=55;b+=55}if((x&31)>28){r+=20;g+=15}return[r,g,b]})
 ];
+
+// 5 bush
+TEX[5]=mk((x,y)=>{const n=rnd()*40|0;let r=30+n/2|0,g=90+n*1.2|0,b=35+n/3|0;if((x+y)%7===0){r-=15;g-=20}return[r,g,b]});
 
 // floor / ceiling colors (simple)
 const FLOOR_C=[55,52,48],CEIL_C=[28,32,42];
@@ -285,17 +350,19 @@ const DIFF=[
   {react:0.48,acc:0.52,dmg:8, speed:2.55,aim:0.62},
   {react:0.22,acc:0.72,dmg:11,speed:3.05,aim:0.82}
 ];
-let diffIdx=1,gameMode=0; // 0=first to 5, 1=deathmatch, 2=bomb
+let diffIdx=1,gameMode=0; // 0=first to 5, 1=deathmatch, 2=bomb, 3=wi-fi
 // Bomb mode
 const BOMB_SITES=[{x:6.5,y:12.5,r:1.8,name:'A'},{x:17.5,y:12.5,r:1.8,name:'B'}];
 const PLANT_TIME=3.2, DEFUSE_TIME=5.0, BOMB_TIMER=38;
 let bomb={state:'carried',x:0,y:0,carrier:null,site:null,plantProg:0,defuseProg:0,timer:0,planter:null};
+let defuseOwner=null;
 
 /* ========== PLAYER & STATE ========== */
-const SPAWN_A=[[8.5,21.5],[10.5,21.5],[12.5,21.5],[14.5,21.5],[16.5,21.5]];
-const SPAWN_B=[[8.5,2.5],[10.5,2.5],[12.5,2.5],[14.5,2.5],[16.5,2.5]];
+/* FIX: all spawn cells are free cells of the map (walls are at x=11,12 for y=21..23 / y=0..2, and at (5,21),(18,21),(5,2),(18,2)) */
+const SPAWN_A=[[7.5,21.5],[9.5,21.5],[13.5,21.5],[15.5,21.5],[17.5,21.5]];
+const SPAWN_B=[[7.5,2.5],[9.5,2.5],[13.5,2.5],[15.5,2.5],[17.5,2.5]];
 
-const P={x:12.5,y:21.5,a:-Math.PI/2,hp:100,alive:true,w:1,mag:[],res:[],cool:0,reload:0,kills:0,deaths:0,bob:0,isPlayer:true,team:'A',sprint:0};
+const P={x:7.5,y:21.5,a:-Math.PI/2,hp:100,alive:true,w:1,mag:[],res:[],cool:0,reload:0,kills:0,deaths:0,bob:0,isPlayer:true,team:'A',sprint:0};
 let bots=[];
 let state='menu',timer=0,score={A:0,B:0},roundTime=0,matchTime=0,recoil=0,dmgFlash=0,hitFlash=0,shake=0;
 const WIN=5;
@@ -331,25 +398,47 @@ function los(x0,y0,x1,y1){
   return castDist(x0,y0,dx/d,dy/d).d>=d-0.15;
 }
 
-function nextStep(sx,sy,tx,ty){
+/* FIX: shared buffers, no per-call allocation */
+let bfPrev=new Int16Array(N*N);
+let bfQ=new Int16Array(N*N);
+const BF_D=[[1,0],[-1,0],[0,1],[0,-1]];
+
+function findPath(sx,sy,tx,ty){
   sx=Math.floor(sx);sy=Math.floor(sy);tx=Math.floor(tx);ty=Math.floor(ty);
-  if(sx===tx&&sy===ty)return null;
-  const prev=new Int16Array(N*N).fill(-1),st=sy*N+sx,tg=ty*N+tx;
-  const q=[st];prev[st]=st;
-  const D=[[1,0],[-1,0],[0,1],[0,-1]];
-  for(let h=0;h<q.length&&prev[tg]<0;h++){
-    const c=q[h],cx=c%N,cy=(c/N)|0;
-    for(const d of D){
-      const nx=cx+d[0],ny=cy+d[1];
+  if(sx<0||sy<0||sx>=N||sy>=N||tx<0||ty<0||tx>=N||ty>=N)return null;
+  if(map[ty*N+tx])return null;
+  if(sx===tx&&sy===ty)return [];
+  bfPrev.fill(-1);
+  const st=sy*N+sx,tg=ty*N+tx;
+  let qh=0,qt=0;bfQ[qt++]=st;bfPrev[st]=st;
+  while(qh<qt&&bfPrev[tg]<0){
+    const c=bfQ[qh++],cx=c%N,cy=(c/N)|0;
+    for(let k=0;k<4;k++){
+      const nx=cx+BF_D[k][0],ny=cy+BF_D[k][1];
       if(nx<0||ny<0||nx>=N||ny>=N)continue;
       const n=ny*N+nx;
-      if(map[n]||prev[n]>=0)continue;
-      prev[n]=c;q.push(n);
+      if(map[n]||bfPrev[n]>=0)continue;
+      bfPrev[n]=c;bfQ[qt++]=n;
     }
   }
-  if(prev[tg]<0)return null;
-  let c=tg;while(prev[c]!==st)c=prev[c];
-  return [c%N+0.5,(c/N|0)+0.5];
+  if(bfPrev[tg]<0)return null;
+  const out=[];
+  let c=tg;
+  while(c!==st){out.push([c%N+0.5,((c/N)|0)+0.5]);c=bfPrev[c]}
+  out.reverse();
+  return out;
+}
+
+/* کاش بۆ بۆت: هەر ٣٠٠–٦٠٠ms جارێک پات ڕێکدەخرێت */
+function botNext(b,tx,ty){
+  const now=performance.now();
+  if(!b.path||now>(b.pathT||0)){
+    b.path=findPath(b.x,b.y,tx,ty);
+    b.pathT=now+300+Math.random()*300;
+  }
+  if(!b.path||!b.path.length)return null;
+  while(b.path.length&&Math.hypot(b.path[0][0]-b.x,b.path[0][1]-b.y)<0.35)b.path.shift();
+  return b.path.length?b.path[0]:null;
 }
 
 /* ========== PARTICLES ========== */
@@ -372,30 +461,42 @@ function spawnSparks(x,y,cnt){
 /* ========== BOTS ========== */
 function mkBot(team,i){
   const sp=team==='A'?SPAWN_A:SPAWN_B;
-  const s=sp[i%sp.length];
+  const s=sp[(team==='A'?i: i)%sp.length];
   return{
-    x:s[0]+(Math.random()-0.5)*0.3,y:s[1]+(Math.random()-0.5)*0.3,
+    x:s[0]+(Math.random()-0.5)*0.2,y:s[1]+(Math.random()-0.5)*0.2,
     a:team==='A'?-Math.PI/2:Math.PI/2,
     hp:100,alive:true,team,w:1+Math.floor(Math.random()*2),
     mag:WEAPONS.map(w=>w.mag),res:WEAPONS.map(w=>w.res),
-    cool:0,reload:0,bob:0,target:null,seenX:0,seenY:0,seenT:0,
-    think:0.2+Math.random()*0.4,strafe:0,flash:0,pathT:0,goal:null
+    cool:0,reload:0,rlW:null,bob:0,target:null,seenX:0,seenY:0,seenT:0,
+    think:0.2+Math.random()*0.4,strafe:0,flash:0,goal:null,
+    path:null,pathT:0,
   };
+}
+
+function unlockPointer(){
+  try{if(document.pointerLockElement)document.exitPointerLock()}catch(e){}
+}
+
+function resetInput(){
+  lookDX=0;moveX=0;moveY=0;
+  joyActive=false;joyId=-1;lookId=-1;
+  touchFiring=false;defuseHold=false;
+  const j=$('joy');if(j)j.style.display='none';
 }
 
 function startRound(){
   bots=[];
   for(let i=1;i<5;i++)bots.push(mkBot('A',i));
   for(let i=0;i<5;i++)bots.push(mkBot('B',i));
-  const sp=SPAWN_A[2];
+  const sp=SPAWN_A[0];
   P.x=sp[0];P.y=sp[1];P.a=-Math.PI/2;P.hp=100;P.alive=true;
   P.mag=WEAPONS.map(w=>w.mag);P.res=WEAPONS.map(w=>w.res);P.w=1;P.cool=0;P.reload=0;
   particles=[];roundTime=0;shake=0;
+  resetInput();
   // reset bomb
   bomb.state='carried';bomb.carrier=null;bomb.site=null;bomb.plantProg=0;bomb.defuseProg=0;bomb.timer=0;bomb.planter=null;bomb.x=0;bomb.y=0;
+  defuseOwner=null;
   if(gameMode===2){
-    // Team B (red) are attackers, they start with bomb
-    // Give bomb to a random B bot or if player is B... player is always A (defenders) for simplicity
     const attackers=bots.filter(b=>b.team==='B'&&b.alive);
     if(attackers.length){bomb.carrier=attackers[Math.floor(Math.random()*attackers.length)];bomb.carrier.hasBomb=true}
     say('مۆدی بۆمب','بەرگریکارەکان (شین) — دوژمن بۆمبەکەی هەیە');
@@ -408,7 +509,13 @@ function startRound(){
 function startMatch(){
   score={A:0,B:0};P.kills=0;P.deaths=0;matchTime=0;state='play';
   $('menu').style.display='none';$('matchEnd').style.display='none';
-  startRound();initAudio();
+  if(gameMode===4)startBR();
+  else{useArena();startRound()}
+  initAudio();
+}
+function useArena(){
+  if(N!==24){setMapSize(24);buildMap();rebuildOpen()}
+  loot.length=0;
 }
 
 function say(t,s){$('msg').textContent=t||'';$('sub').textContent=s||''}
@@ -419,15 +526,19 @@ function addKillFeed(killer,victim,team){
 }
 
 /* ========== COMBAT ========== */
+/* FIX: scores are only changed inside endRound(); no more double counting */
 function hurtPlayer(d){
-  if(!P.alive)return;
+  if(!P.alive||state!=='play')return;
   P.hp-=d;dmgFlash=1;shake=0.35;sfxHurt();
-  if(P.hp<=0){P.hp=0;P.alive=false;P.deaths++;
-    if(gameMode===3){netDied();return}
-    score.B++;checkRound('B')}
+if(P.hp<=0){
+  P.hp=0;P.alive=false;P.deaths++;
+  if(gameMode===3){netDied();return}
+  if(gameMode===4){brEnd(false);return}
+  checkRound('B');
+}
 }
 function hurtBot(b,d,fromPlayer){
-  if(!b.alive)return;
+  if(!b.alive||state!=='play')return;
   if(b.remote){ // Wi-Fi player: the victim's device applies the damage
     if(fromPlayer){hitFlash=0.2;sfxHit();spawnBlood(b.x,b.y,3);b.flash=0.1;netSend({t:'hit',to:b.id,d:d})}
     return;
@@ -436,10 +547,10 @@ function hurtBot(b,d,fromPlayer){
   if(fromPlayer){hitFlash=0.2;sfxHit()}
   if(b.hp<=0){
     b.hp=0;b.alive=false;spawnBlood(b.x,b.y,12);
-    if(fromPlayer){P.kills++;score.A++;sfxKill();addKillFeed('تۆ',b.team==='A'?'هاوپەیمان':'دوژمن',b.team)}
-    else{addKillFeed(b.team==='A'?'هاوپەیمان':'دوژمن','...',b.team)}
-    if(b.team==='B'&&fromPlayer)checkRound('A');
-    if(b.team==='A'&&!fromPlayer){score.B++;checkRound('B')}
+    const nm=b.team==='A'?'هاوپەیمان':'دوژمن';
+    if(fromPlayer){P.kills++;sfxKill();addKillFeed('تۆ',nm,b.team)}
+    else addKillFeed(nm,'...',b.team);
+    if(gameMode!==3)checkRound(b.team==='B'?'A':'B');
   }
 }
 
@@ -451,7 +562,8 @@ function endRound(winner,reason){
   say(title,reason||'');
   if(score.A>=WIN||score.B>=WIN){
     setTimeout(()=>{
-      state='matchEnd';
+      if(state!=='roundEnd')return;
+      state='matchEnd';unlockPointer();
       $('endTitle').textContent=score.A>score.B?'سەرکەوتن!':'شکست...';
       $('endScore').textContent=score.A+' : '+score.B;
       $('matchEnd').style.display='flex';
@@ -462,33 +574,28 @@ function endRound(winner,reason){
 }
 
 function checkRound(winner){
-  if(gameMode===1)return; // deathmatch continues
+  if(state!=='play')return; // FIX: guard
+if(gameMode===4){
+  if(bots.filter(b=>b.alive).length===0)brEnd(true);
+  return;
+}
+  if(gameMode===1||gameMode===3)return; // deathmatch / wi-fi continue
   const aliveA=bots.filter(b=>b.alive&&b.team==='A').length+(P.alive?1:0);
   const aliveB=bots.filter(b=>b.alive&&b.team==='B').length;
 
   if(gameMode===2){
-    // Bomb mode: elimination still wins, but only if bomb not planted
+    if(aliveB===0&&bomb.state!=='planted'&&bomb.state!=='planted'){endRound('A','هەموو هێرشبەرەکان کوژران');return}
     if(aliveB===0&&bomb.state!=='planted'){endRound('A','هەموو هێرشبەرەکان کوژران');return}
     if(aliveA===0){endRound('B','هەموو بەرگریکارەکان کوژران');return}
     return;
   }
 
-  if(aliveA===0||aliveB===0||score.A>=WIN||score.B>=WIN){
-    if(score.A>=WIN||score.B>=WIN){
-      state='matchEnd';
-      $('endTitle').textContent=score.A>score.B?'سەرکەوتن!':'شکست...';
-      $('endScore').textContent=score.A+' : '+score.B;
-      $('matchEnd').style.display='flex';
-    }else{
-      state='roundEnd';
-      say(winner==='A'?'تیمی شین بردیەوە':'تیمی سوور بردیەوە','ڕاوەندی داهاتوو...');
-      setTimeout(()=>{if(state==='roundEnd'){state='play';startRound()}},2200);
-    }
-  }
+  if(aliveB===0){endRound('A','دوژمنەکان کوژران');return}
+  if(aliveA===0){endRound('B','تیمەکەت کوژرا');return}
 }
 
 function fire(){
-  if(!P.alive||P.reload>0||P.cool>0)return;
+  if(state!=='play'||!P.alive||P.reload>0||P.cool>0)return; // FIX: guard
   const w=WEAPONS[P.w];
   if(P.mag[P.w]<=0){reload();return}
   P.mag[P.w]--;P.cool=w.rate;recoil=w.recoil;sfxShoot(w);shake=Math.max(shake,0.12);
@@ -508,7 +615,6 @@ function fire(){
       let d=w.dmg;if(w.pel>1)d*=Math.max(0.35,1-bt/12);
       hurtBot(best,d,true);best.seenX=px;best.seenY=py;best.seenT=4;
     }else if(hit.d<30){
-      // wall spark
       const wx=px+dx*hit.d,wy=py+dy*hit.d;
       spawnSparks(wx,wy,3);
     }
@@ -529,30 +635,34 @@ function nearSite(x,y){
   }
   return null;
 }
-function tryPlant(){
-  if(gameMode!==2||bomb.state!=='carried'||!P.alive)return false;
-  // Player is always defenders (A). Only attackers plant. So player cannot plant.
-  return false;
-}
-let defuseHold=false;
-function tryDefuse(dt){
-  if(gameMode!==2||bomb.state!=='planted'||!P.alive)return;
-  const d=Math.hypot(P.x-bomb.x,P.y-bomb.y);
-  if(d>1.4||!(keys['KeyE']||defuseHold)){bomb.defuseProg=Math.max(0,bomb.defuseProg-dt*1.5);return}
-  bomb.defuseProg+=dt;
+
+/* FIX: single defuse routine for player + bots, progress no longer cancels itself */
+function updateDefuse(dt){
+  if(gameMode!==2||bomb.state!=='planted')return;
+  const playerNear=P.alive&&Math.hypot(P.x-bomb.x,P.y-bomb.y)<=1.4&&(keys['KeyE']||defuseHold);
+  let botNear=false;
+  for(const b of bots){
+    if(b.alive&&b.team==='A'&&Math.hypot(b.x-bomb.x,b.y-bomb.y)<1.5){botNear=true;break}
+  }
+  if(playerNear){bomb.defuseProg+=dt;defuseOwner='player'}
+  else if(botNear){bomb.defuseProg+=dt*0.7;defuseOwner='bot'}
+  else if(defuseOwner){
+    bomb.defuseProg=Math.max(0,bomb.defuseProg-dt*1.5);
+    if(bomb.defuseProg<=0)defuseOwner=null;
+  }
   if(bomb.defuseProg>=DEFUSE_TIME){
-    bomb.state='defused';
+    bomb.state='defused';defuseOwner=null;
     tone(600,0.15,0.15,'sine');tone(900,0.2,0.12,'sine');
     endRound('A','بۆمبەکە پووچەڵکرایەوە!');
   }
 }
+
 function updateBomb(dt){
   if(gameMode!==2)return;
 
   // carrier movement
   if(bomb.state==='carried'&&bomb.carrier){
     if(!bomb.carrier.alive){
-      // drop bomb
       bomb.state='dropped';
       bomb.x=bomb.carrier.x;bomb.y=bomb.carrier.y;
       bomb.carrier.hasBomb=false;bomb.carrier=null;
@@ -580,7 +690,7 @@ function updateBomb(dt){
         bomb.state='planted';bomb.site=site;bomb.timer=BOMB_TIMER;
         bomb.x=site.x;bomb.y=site.y;bomb.planter=bomb.carrier;
         if(bomb.carrier)bomb.carrier.hasBomb=false;
-        bomb.carrier=null;bomb.plantProg=0;
+        bomb.carrier=null;bomb.plantProg=0;bomb.defuseProg=0;defuseOwner=null;
         say('بۆمب دانرا!','شوێنی '+site.name+' — '+BOMB_TIMER+' چرکە');
         tone(200,0.3,0.2,'sawtooth');
         setTimeout(()=>say('',''),2000);
@@ -591,142 +701,132 @@ function updateBomb(dt){
   // planted timer
   if(bomb.state==='planted'){
     bomb.timer-=dt;
-    // beeps
     if(bomb.timer<10&&Math.floor(bomb.timer*2)!==Math.floor((bomb.timer+dt)*2)){
       tone(bomb.timer<5?1200:700,0.04,0.1,'square');
     }
     if(bomb.timer<=0){
       bomb.state='exploded';
-      // explosion effect
       for(let i=0;i<30;i++){
         const a=Math.random()*Math.PI*2,sp=2+Math.random()*5;
         addPart(bomb.x,bomb.y,Math.cos(a)*sp,Math.sin(a)*sp,0.8,'#ff4400',3+Math.random()*4);
       }
       shake=1.2;sfxHurt();
-      // kill everyone near
       const all=[P,...bots];
       for(const o of all){
         if(!o.alive)continue;
         if(Math.hypot(o.x-bomb.x,o.y-bomb.y)<4.5){
-          if(o===P){P.hp=0;P.alive=false}else{o.hp=0;o.alive=false}
+          o.hp=0;o.alive=false;
         }
       }
       endRound('B','بۆمبەکە تەقیەوە!');
+      return;
     }
   }
 
-  // player defuse
-  if(bomb.state==='planted'&&P.alive)tryDefuse(dt);
-
-  // defender bots defuse
-  if(bomb.state==='planted'){
-    for(const b of bots){
-      if(!b.alive||b.team!=='A')continue;
-      const d=Math.hypot(b.x-bomb.x,b.y-bomb.y);
-      if(d<1.5){
-        bomb.defuseProg+=dt*0.7; // bots a bit slower
-        if(bomb.defuseProg>=DEFUSE_TIME){
-          bomb.state='defused';
-          endRound('A','بۆمبەکە پووچەڵکرایەوە!');
-        }
-        break;
-      }
-    }
-  }
+  updateDefuse(dt);
 }
 
 /* ========== BOT AI ========== */
 function updateBot(b,dt){
   if(!b.alive)return;
   const D=DIFF[diffIdx];
-  b.think-=dt;b.cool=Math.max(0,b.cool-dt);b.reload=Math.max(0,b.reload-dt);b.flash=Math.max(0,b.flash-dt);b.seenT=Math.max(0,b.seenT-dt);
+  const dm=gameMode===4?0.65:1;
+  const prevReload=b.reload;
+  b.think-=dt;b.cool=Math.max(0,b.cool-dt);b.reload=Math.max(0,b.reload-dt);
+  b.flash=Math.max(0,b.flash-dt);b.seenT=Math.max(0,b.seenT-dt);
   b.bob+=dt*8;
 
-  // find target
+  if(prevReload>0&&b.reload<=0&&b.rlW!=null){
+    const wi=b.rlW,w=WEAPONS[wi];
+    const take=Math.min(w.mag-b.mag[wi],b.res[wi]);
+    b.mag[wi]+=take;b.res[wi]-=take;b.rlW=null;
+  }
+
   let target=null,td=99;
-  const enemies=b.team==='A'?bots.filter(x=>x.alive&&x.team==='B'):[...(P.alive?[P]:[]),...bots.filter(x=>x.alive&&x.team==='A')];
+  const enemies=gameMode===4
+    ? [...(P.alive?[P]:[]),...bots.filter(x=>x.alive&&x!==b)]
+    : (b.team==='A'?bots.filter(x=>x.alive&&x.team==='B'):[...(P.alive?[P]:[]),...bots.filter(x=>x.alive&&x.team==='A')]);
   for(const e of enemies){
     const d=Math.hypot(e.x-b.x,e.y-b.y);
     if(d<td&&los(b.x,b.y,e.x,e.y)){target=e;td=d}
   }
   if(!target&&b.seenT>0){
-    // go to last seen
     target={x:b.seenX,y:b.seenY,alive:true,isGhost:true};
     td=Math.hypot(b.seenX-b.x,b.seenY-b.y);
   }
   b.target=target;
 
-  // weapon choice by distance
   if(td<4&&b.w!==2&&b.mag[2]>0)b.w=2;
   else if(td>9&&b.w!==1&&b.mag[1]>0)b.w=1;
   else if(b.mag[b.w]<=0){for(let i=0;i<3;i++)if(b.mag[i]>0){b.w=i;break}}
 
-  if(b.reload>0)return;
-  if(b.mag[b.w]<=0&&b.res[b.w]>0){b.reload=WEAPONS[b.w].rel;return}
+  if(b.reload<=0&&b.mag[b.w]<=0){
+    let alt=-1;
+    for(let i=0;i<3;i++)if(b.mag[i]>0){alt=i;break}
+    if(alt>=0)b.w=alt;
+    else{
+      let ri=-1;
+      for(let i=0;i<3;i++)if(b.res[i]>0){ri=i;break}
+      if(ri>=0){b.w=ri;b.rlW=ri;b.reload=WEAPONS[ri].rel}
+    }
+  }
 
-  // aim & shoot
   if(target&&!target.isGhost&&td<18){
     const desired=Math.atan2(target.y-b.y,target.x-b.x);
     let da=desired-b.a;while(da>Math.PI)da-=Math.PI*2;while(da<-Math.PI)da+=Math.PI*2;
     b.a+=da*Math.min(1,D.aim*dt*8);
 
-    if(Math.abs(da)<0.25&&b.cool<=0&&b.mag[b.w]>0&&Math.random()<D.acc){
+    if(b.reload<=0&&Math.abs(da)<0.25&&b.cool<=0&&b.mag[b.w]>0&&Math.random()<D.acc){
       const w=WEAPONS[b.w];
       b.mag[b.w]--;b.cool=w.rate*(0.9+Math.random()*0.3);b.flash=0.12;
-      // shoot toward target with spread
       const ang=b.a+(Math.random()-0.5)*w.spread*1.4;
       const dx=Math.cos(ang),dy=Math.sin(ang);
       if(target===P||target.isPlayer){
         const cross=Math.abs((P.x-b.x)*dy-(P.y-b.y)*dx);
-        if(cross<0.35&&los(b.x,b.y,P.x,P.y))hurtPlayer(D.dmg*(w.pel>1?0.6:1));
+        if(cross<0.35&&los(b.x,b.y,P.x,P.y))hurtPlayer(D.dmg*dm*(w.pel>1?0.6:1));
       }else{
         for(const e of enemies){
           if(e===target||(e.isPlayer&&e===P)){
             const cross=Math.abs((e.x-b.x)*dy-(e.y-b.y)*dx);
-            if(cross<0.35){if(e.isPlayer)hurtPlayer(D.dmg);else hurtBot(e,D.dmg*0.8,false)}
+            if(cross<0.35){if(e.isPlayer)hurtPlayer(D.dmg*dm);else hurtBot(e,D.dmg*0.8*dm,false)}
           }
         }
       }
     }
   }
 
-  // movement + bomb objectives
   let mx=0,my=0;
   let objective=null;
+  let needZone=false;
 
   if(gameMode===2){
-    if(b.team==='B'){ // attackers
+    if(b.team==='B'){
       if(b.hasBomb||bomb.carrier===b){
-        // go plant at nearest site
         let best=null,bd=99;
         for(const s of BOMB_SITES){const d=Math.hypot(s.x-b.x,s.y-b.y);if(d<bd){bd=d;best=s}}
         if(best)objective={x:best.x,y:best.y};
       }else if(bomb.state==='dropped'){
         objective={x:bomb.x,y:bomb.y};
-      }else if(bomb.state==='planted'){
-        // protect bomb / hunt defenders
       }
-    }else{ // defenders
-      if(bomb.state==='planted'){
-        objective={x:bomb.x,y:bomb.y}; // go defuse
-      }else if(bomb.state==='carried'&&bomb.carrier){
-        // hunt the carrier
-        objective={x:bomb.carrier.x,y:bomb.carrier.y};
-      }else if(bomb.state==='dropped'){
-        // guard near bomb or sites
-        objective={x:bomb.x,y:bomb.y};
-      }
+    }else{
+      if(bomb.state==='planted')objective={x:bomb.x,y:bomb.y};
+      else if(bomb.state==='carried'&&bomb.carrier)objective={x:bomb.carrier.x,y:bomb.carrier.y};
+      else if(bomb.state==='dropped')objective={x:bomb.x,y:bomb.y};
     }
   }
+  if(gameMode===4){
+    needZone=Math.hypot(b.x-BR.cx,b.y-BR.cy)>BR.r*0.9;
+    if(needZone){const c=nearestOpen(BR.cx,BR.cy);objective={x:c[0],y:c[1]}}
+  }
 
-  if(objective&&(!target||td>6)){
-    const step=nextStep(b.x,b.y,objective.x,objective.y);
+  if(objective&&(needZone||!target||td>6)){
+    const step=botNext(b,objective.x,objective.y);
     if(step){mx=step[0]-b.x;my=step[1]-b.y}
     else{mx=objective.x-b.x;my=objective.y-b.y}
   }else if(target){
     const dist=td;
     if(dist>7){
-      const step=nextStep(b.x,b.y,target.x,target.y);
+      const step=botNext(b,target.x,target.y);
       if(step){mx=step[0]-b.x;my=step[1]-b.y}
       else{mx=target.x-b.x;my=target.y-b.y}
     }else if(dist<3.5){
@@ -742,7 +842,7 @@ function updateBot(b,dt){
       b.goal=c;b.think=1.5+Math.random()*2;
     }
     if(b.goal){
-      const step=nextStep(b.x,b.y,b.goal[0],b.goal[1]);
+      const step=botNext(b,b.goal[0],b.goal[1]);
       if(step){mx=step[0]-b.x;my=step[1]-b.y}
       if(Math.hypot(b.x-b.goal[0],b.y-b.goal[1])<0.6)b.goal=null;
     }
@@ -753,19 +853,162 @@ function updateBot(b,dt){
   if(mx||my)b.a=Math.atan2(my,mx)*0.15+b.a*0.85;
 }
 
+/* ========== BATTLE ROYALE ========== */
+const loot=[];
+const BR={phase:0,mode:'wait',timer:0,moveT:0,shrinkT:1,cx:20,cy:20,r:31,startR:31,targetR:31,startCx:20,startCy:20,targetCx:20,targetCy:20,dmg:2,tick:0,place:0};
+const ZONE_PHASES=[
+  {wait:30,shrink:25,ratio:0.65,dmg:2},
+  {wait:22,shrink:20,ratio:0.6,dmg:4},
+  {wait:18,shrink:16,ratio:0.55,dmg:7},
+  {wait:14,shrink:14,ratio:0.45,dmg:10},
+  {wait:10,shrink:10,ratio:0.3,dmg:14}
+];
+function nearestOpen(x,y){
+  let best=null,bd=1e9;
+  for(const c of openCells){const d=(c[0]-x)**2+(c[1]-y)**2;if(d<bd){bd=d;best=c}}
+  return best;
+}
+function brEnd(win){
+  if(state!=='play')return;
+  const alive=bots.filter(b=>b.alive).length;
+  BR.place=win?1:alive+1;
+  state='matchEnd';unlockPointer();
+  $('endTitle').textContent=win?'🏆 سەرکەوتن! (پلەی ١)':'شکست — پلەی '+BR.place;
+  $('endScore').textContent='کوشتن: '+P.kills;
+  $('matchEnd').style.display='flex';
+  say('','');
+}
+
+function startBR(){
+  const res=buildBRMap();
+  openCells.length=0;for(const c of res)openCells.push(c);
+  bots=[];particles=[];killFeed=[];loot.length=0;
+
+  const p=openCells[Math.floor(Math.random()*openCells.length)];
+  P.x=p[0];P.y=p[1];P.a=Math.random()*Math.PI*2;P.hp=100;P.alive=true;
+  P.w=0;
+  P.mag=WEAPONS.map((w,i)=>i===0?w.mag:0);
+  P.res=WEAPONS.map((w,i)=>i===0?w.mag*2:0);
+  P.cool=0;P.reload=0;P.kills=0;P.deaths=0;
+  resetInput();
+
+  const BN=24;
+  for(let i=0;i<BN;i++){
+    let sp=null;
+    for(let t=0;t<80;t++){
+      const c=openCells[Math.floor(Math.random()*openCells.length)];
+      if(Math.hypot(c[0]-P.x,c[1]-P.y)>11){sp=c;break}
+    }
+    if(!sp)sp=openCells[Math.floor(Math.random()*openCells.length)];
+    const b=mkBot('B',i%SPAWN_B.length);
+    b.x=sp[0];b.y=sp[1];b.a=Math.random()*Math.PI*2;b.team='B';
+    b.path=null;b.pathT=0;
+    b.w=Math.floor(Math.random()*3);
+    b.mag=WEAPONS.map(w=>w.mag);b.res=WEAPONS.map(w=>w.res);
+    bots.push(b);
+  }
+
+  const kinds=[1,1,1,2,2,0,0,'med','med','ammo','ammo'];
+  for(let i=0;i<36;i++){
+    const c=openCells[Math.floor(Math.random()*openCells.length)];
+    loot.push({x:c[0],y:c[1],k:kinds[Math.floor(Math.random()*kinds.length)]});
+  }
+
+  BR.phase=0;BR.mode='wait';BR.timer=ZONE_PHASES[0].wait;
+  BR.cx=N/2;BR.cy=N/2;BR.r=N*0.78;BR.dmg=ZONE_PHASES[0].dmg;BR.tick=0;
+  BR.place=BN+1;BR.startR=BR.r;BR.targetR=BR.r;
+
+  state='play';score.A=0;score.B=BN;roundTime=0;matchTime=0;
+  say('باتڵ ڕۆیاڵ','دوایین کەس بە زیندوویی دەمێنێتەوە!');
+  setTimeout(()=>say('',''),2600);
+}
+
+function updateBR(dt){
+  if(gameMode!==4)return;
+  const ph=ZONE_PHASES[Math.min(BR.phase,ZONE_PHASES.length-1)];
+  if(BR.mode==='wait'){
+    BR.timer-=dt;
+    if(BR.timer<=0&&BR.phase<ZONE_PHASES.length-1){
+      BR.mode='shrink';
+      BR.shrinkT=Math.max(1,ph.shrink);BR.moveT=BR.shrinkT;
+      BR.startR=BR.r;BR.targetR=Math.max(3,BR.r*ph.ratio);
+      BR.startCx=BR.cx;BR.startCy=BR.cy;
+      const ang=Math.random()*Math.PI*2,rr=BR.r*0.3;
+      BR.targetCx=Math.max(5,Math.min(N-5,BR.cx+Math.cos(ang)*rr));
+      BR.targetCy=Math.max(5,Math.min(N-5,BR.cy+Math.sin(ang)*rr));
+      const maxR=Math.min(BR.targetCx-2,BR.targetCy-2,N-2-BR.targetCx,N-2-BR.targetCy);
+      if(BR.targetR>maxR)BR.targetR=Math.max(2,maxR);
+      BR.timer=BR.shrinkT;
+      say('بازنەکە بچووک دەبێتەوە!','');
+      setTimeout(()=>say('',''),1400);
+    }
+  }else{
+    BR.timer-=dt;BR.moveT-=dt;
+    const k=1-Math.max(0,BR.moveT)/BR.shrinkT;
+    BR.r=BR.startR+(BR.targetR-BR.startR)*k;
+    BR.cx=BR.startCx+(BR.targetCx-BR.startCx)*k;
+    BR.cy=BR.startCy+(BR.targetCy-BR.startCy)*k;
+    if(BR.timer<=0){
+      BR.phase++;
+      const np=ZONE_PHASES[Math.min(BR.phase,ZONE_PHASES.length-1)];
+      BR.mode='wait';BR.timer=np.wait;BR.dmg=np.dmg;
+      BR.r=BR.targetR;BR.cx=BR.targetCx;BR.cy=BR.targetCy;
+      say('ناوچەی نوێ','بازنەکە جێگیر بوو');
+      setTimeout(()=>say('',''),1200);
+    }
+  }
+
+  BR.tick+=dt;
+  if(BR.tick>=0.5){
+    BR.tick=0;
+    const dmg=BR.dmg*0.5;
+    if(P.alive&&Math.hypot(P.x-BR.cx,P.y-BR.cy)>BR.r){
+      P.hp-=dmg;dmgFlash=0.6;
+      if(P.hp<=0){P.hp=0;P.alive=false;brEnd(false);return}
+    }
+    for(const b of bots){
+      if(!b.alive)continue;
+      if(Math.hypot(b.x-BR.cx,b.y-BR.cy)>BR.r+0.2){
+        b.hp-=dmg;
+        if(b.hp<=0){b.hp=0;b.alive=false;spawnBlood(b.x,b.y,10)}
+      }
+    }
+    if(P.alive&&bots.filter(b=>b.alive).length===0){brEnd(true);return}
+  }
+  if(P.alive)tryLoot();
+}
+
+function tryLoot(){
+  for(let i=loot.length-1;i>=0;i--){
+    const it=loot[i];
+    if(Math.hypot(it.x-P.x,it.y-P.y)>0.75)continue;
+    let got=false;
+    if(it.k==='med'){
+      if(P.hp<100){P.hp=Math.min(100,P.hp+50);got=true}
+    }else if(it.k==='ammo'){
+      const wi=P.w;P.res[wi]+=WEAPONS[wi].mag;got=true;
+    }else{
+      const wi=it.k|0,w=WEAPONS[wi];
+      P.mag[wi]=w.mag;P.res[wi]+=w.mag*2;P.w=wi;got=true;
+    }
+    if(got){loot.splice(i,1);tone(760,0.06,0.12,'sine');}
+  }
+}
+
 /* ========== INPUT ========== */
 const keys={};
-let lookDX=0,moveX=0,moveY=0,touchFiring=false;
+let lookDX=0,moveX=0,moveY=0,touchFiring=false,defuseHold=false;
 let joyActive=false,joyId=-1,lookId=-1,joyOX=0,joyOY=0;
 
 window.addEventListener('keydown',e=>{
   keys[e.code]=true;
+  if(e.code==='Space'||e.code==='ArrowUp'||e.code==='ArrowDown'||e.code==='ArrowLeft'||e.code==='ArrowRight'||e.code==='Tab')e.preventDefault();
+  if(e.repeat)return;
   if(e.code==='KeyR')reload();
   if(e.code==='KeyQ'||e.code==='Digit1')P.w=0;
   if(e.code==='Digit2')P.w=1;
   if(e.code==='Digit3')P.w=2;
-  if(e.code==='Space'){e.preventDefault();fire()}
-  // E is used for defuse (hold)
+  if(e.code==='Space')fire();
 });
 window.addEventListener('keyup',e=>{keys[e.code]=false});
 cv.addEventListener('mousedown',e=>{if(e.button===0){initAudio();fire()}});
@@ -784,6 +1027,7 @@ function touchJoy(e){
       $('knob').style.left='34px';$('knob').style.top='34px';
     }else{
       lookId=t.identifier;
+      t._lx=t.clientX;
     }
   }
 }
@@ -823,11 +1067,30 @@ $('bbomb').addEventListener('touchcancel',()=>{defuseHold=false});
 
 /* ========== UPDATE ========== */
 function update(dt){
-  roundTime+=dt;matchTime+=dt;
   if(recoil>0)recoil=Math.max(0,recoil-dt*4);
   if(dmgFlash>0)dmgFlash=Math.max(0,dmgFlash-dt*2.5);
   if(hitFlash>0)hitFlash=Math.max(0,hitFlash-dt*5);
   if(shake>0)shake=Math.max(0,shake-dt*3);
+
+  // particles (always)
+  for(let i=particles.length-1;i>=0;i--){
+    const p=particles[i];
+    p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=0.92;p.vy*=0.92;
+    if(p.life<=0)particles.splice(i,1);
+  }
+  // killfeed (always)
+  for(let i=killFeed.length-1;i>=0;i--){
+    killFeed[i].life-=dt;
+    if(killFeed[i].life<=0)killFeed.splice(i,1);
+  }
+
+  /* FIX: gameplay only runs while state==='play' */
+  if(state!=='play'){
+    if(!P.alive)P.a+=dt*0.15;
+    return;
+  }
+
+  roundTime+=dt;matchTime+=dt;
 
   // player
   if(P.alive){
@@ -841,26 +1104,27 @@ function update(dt){
         P.mag[P.w]+=take;P.res[P.w]-=take;P.reload=0;
       }
     }
-    // look
+    // look: keyboard turn + mouse/touch delta
+    if(keys['ArrowLeft'])P.a-=2.4*dt;
+    if(keys['ArrowRight'])P.a+=2.4*dt;
     P.a+=lookDX;lookDX=0;
     // move
     let ix=0,iy=0;
     if(keys['KeyW']||keys['ArrowUp'])iy-=1;
     if(keys['KeyS']||keys['ArrowDown'])iy+=1;
-    if(keys['KeyA']||keys['ArrowLeft'])ix-=1;
-    if(keys['KeyD']||keys['ArrowRight'])ix+=1;
+    if(keys['KeyA'])ix-=1;
+    if(keys['KeyD'])ix+=1;
     if(joyActive){ix+=moveX;iy+=moveY}
     const sprint=keys['ShiftLeft']||keys['ShiftRight']?1.38:1;
     const sp=2.7*sprint;
     if(ix||iy){
-      const len=Math.hypot(ix,iy);
+      const len=Math.hypot(ix,iy)||1;
       const ca=Math.cos(P.a),sa=Math.sin(P.a);
       tryMove(P,(ca*iy+sa*ix)/len*sp*dt,(sa*iy-ca*ix)/len*sp*dt,0.2);
       P.bob+=dt*10*sprint;
     }
     if((keys['Space']||touchFiring)&&WEAPONS[P.w].auto)fire();
   }else{
-    // spectate slowly
     P.a+=dt*0.15;
   }
 
@@ -870,23 +1134,12 @@ function update(dt){
 
   // bomb
   updateBomb(dt);
-
-  // particles
-  for(let i=particles.length-1;i>=0;i--){
-    const p=particles[i];
-    p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=0.92;p.vy*=0.92;
-    if(p.life<=0)particles.splice(i,1);
-  }
-
-  // killfeed
-  for(let i=killFeed.length-1;i>=0;i--){
-    killFeed[i].life-=dt;
-    if(killFeed[i].life<=0)killFeed.splice(i,1);
-  }
+  updateBR(dt);
+  if(state!=='play')return;
 
   // deathmatch timer end
   if(gameMode===1&&matchTime>180){
-    state='matchEnd';
+    state='matchEnd';unlockPointer();
     $('endTitle').textContent=score.A>=score.B?'سەرکەوتن!':'شکست...';
     $('endScore').textContent=score.A+' : '+score.B;
     $('matchEnd').style.display='flex';
@@ -927,9 +1180,10 @@ function render(){
     // wall
     if(hit.ty&&dist<40){
       const tex=TEX[hit.ty]||TEX[1];
-      const wallX=hit.tx;
+      let wallX=hit.tx;
+      /* FIX: mirror texture so the same face is consistent from both sides */
+      if(hit.side===0?rdx>0:rdy<0)wallX=1-wallX;
       let tx=(wallX*64)|0;if(tx<0)tx=0;if(tx>63)tx=63;
-      // flip by side
       const step=64/lineH;
       let tpos=(drawStart-(H-lineH)/2-shY)*step;
       const shade=Math.max(0.25,1-dist/18)*(hit.side?0.72:1);
@@ -945,6 +1199,7 @@ function render(){
     }
   }
   ctx.putImageData(img,0,0);
+  ctx.imageSmoothingEnabled=false;
 
   // sprites (bots)
   const sp=[];
@@ -965,13 +1220,23 @@ function render(){
     const top=H/2+lh/2-hs+shY;
     const x0=Math.floor(scrX-ws/2),x1=Math.floor(scrX+ws/2);
     const img_=SPR[s.b.team];
-    for(let x=Math.max(0,x0);x<=Math.min(W-1,x1);x++){
-      if(tY>=zbuf[x]-0.05)continue;
-      const u=((x-x0)/(x1-x0+1)*48)|0;
-      ctx.drawImage(img_,u,0,1,96,x,top,1,hs);
+    const xs=Math.max(0,x0),xe=Math.min(W-1,x1);
+    if(xe<xs)continue;
+    const span=x1-x0+1;
+    /* FIX: draw continuous visible column runs instead of one call per column */
+    let visAny=false,runStart=-1;
+    for(let x=xs;x<=xe+1;x++){
+      const vis=x<=xe&&tY<zbuf[x]-0.05;
+      if(vis){visAny=true;if(runStart<0)runStart=x;}
+      else if(runStart>=0){
+        let u0=((runStart-x0)/span*48)|0;if(u0<0)u0=0;if(u0>47)u0=47;
+        let u1=((x-x0)/span*48)|0;if(u1>48)u1=48;
+        if(u1>u0)ctx.drawImage(img_,u0,0,u1-u0,96,runStart,top,x-runStart,hs);
+        runStart=-1;
+      }
     }
-    // muzzle flash
-    if(s.b.flash>0.04&&x1>=0&&x0<W){
+    // muzzle flash: only if the sprite is actually visible
+    if(s.b.flash>0.04&&visAny){
       ctx.fillStyle='rgba(255,220,80,0.75)';
       const fx=scrX+ws*0.38,fy=top+hs*0.42;
       ctx.beginPath();ctx.arc(fx,fy,Math.max(2,ws*0.14),0,6.28);ctx.fill();
@@ -1011,6 +1276,27 @@ function render(){
     }
   }
 
+  // BR loot
+  if(gameMode===4){
+    for(const it of loot){
+      const dx=it.x-px,dy=it.y-py;
+      const tX=inv*(dirY*dx-dirX*dy),tY=inv*(-plY*dx+plX*dy);
+      if(tY<=0.2||tY>24)continue;
+      const sx=(W/2)*(1+tX/tY)+shX;
+      const sc=Math.max(3,10/tY);
+      const sy=H/2+sc*1.3+shY;
+      const xi=sx|0;
+      if(xi<0||xi>=W)continue;
+      if(tY>zbuf[xi]+0.1)continue;
+      ctx.fillStyle=it.k==='med'?'#3ddc84':it.k==='ammo'?'#ffcc33':it.k===0?'#c8ccd8':it.k===1?'#5eb0ff':'#ff8a3a';
+      ctx.fillRect(sx-sc*0.6,sy-sc*0.9,sc*1.2,sc*1.8);
+    }
+  }
+
+  if(gameMode===4&&Math.hypot(P.x-BR.cx,P.y-BR.cy)>BR.r){
+    ctx.fillStyle='rgba(80,110,255,0.22)';ctx.fillRect(0,0,W,H);
+  }
+
   if(P.alive)drawGun();
 }
 
@@ -1048,6 +1334,7 @@ function drawGun(){
 function drawMini(){
   const s=110/N;
   mctx.clearRect(0,0,110,110);
+  mctx.imageSmoothingEnabled=false;
   mctx.fillStyle='rgba(0,0,0,0.5)';mctx.fillRect(0,0,110,110);
   for(let j=0;j<N;j++)for(let i=0;i<N;i++){
     if(map[j*N+i]){mctx.fillStyle='rgba(180,185,200,0.5)';mctx.fillRect(i*s,j*s,s+0.5,s+0.5)}
@@ -1061,11 +1348,15 @@ function drawMini(){
       mctx.fillStyle='#ffd24a';mctx.font='9px sans-serif';mctx.textAlign='center';
       mctx.fillText(site.name,site.x*s,site.y*s+3);
     }
-    // bomb position
     if(bomb.state==='planted'||bomb.state==='dropped'||bomb.state==='carried'){
       mctx.fillStyle=bomb.state==='planted'?'#ff3300':'#ffaa00';
       mctx.beginPath();mctx.arc(bomb.x*s,bomb.y*s,3,0,6.28);mctx.fill();
     }
+  }
+  if(gameMode===4){
+    for(const it of loot){mctx.fillStyle=it.k==='med'?'#3ddc84':it.k==='ammo'?'#ffcc33':'#c8ccd8';mctx.fillRect(it.x*s-1,it.y*s-1,2,2)}
+    mctx.strokeStyle='#6f9bff';mctx.lineWidth=2;
+    mctx.beginPath();mctx.arc(BR.cx*s,BR.cy*s,Math.max(0,BR.r*s),0,6.28);mctx.stroke();
   }
   for(const b of bots){
     if(!b.alive)continue;
@@ -1086,10 +1377,11 @@ function drawMini(){
 let lastHud='';
 function hud(){
   const w=WEAPONS[P.w];
-  const key=[score.A,score.B,P.hp|0,P.w,P.mag[P.w],P.res[P.w],P.reload>0,roundTime|0].join();
+  const key=[score.A,score.B,P.hp|0,P.w,P.mag[P.w],P.res[P.w],P.reload>0,roundTime|0,gameMode,P.kills,bots.filter(b=>b.alive).length].join();
   if(key!==lastHud){
     lastHud=key;
     $('score').innerHTML='<span class="a">'+score.A+'</span> : <span class="b">'+score.B+'</span>';
+    if(gameMode===4)$('score').innerHTML='<span class="a">زیندوو '+(bots.filter(b=>b.alive).length+(P.alive?1:0))+'</span> | <span class="b">کوشتن '+P.kills+'</span>';
     $('hpn').textContent=P.hp|0;
     $('hpfill').style.width=Math.max(0,P.hp)+'%';
     $('hpfill').style.background=P.hp>55?'linear-gradient(90deg,#3ddc84,#2ecc71)':P.hp>25?'linear-gradient(90deg,#f5c542,#e6a817)':'linear-gradient(90deg,#ff4b3a,#e03020)';
@@ -1113,8 +1405,8 @@ function hud(){
       const prog=bomb.defuseProg>0?' — پووچەڵکردنەوە '+(bomb.defuseProg/DEFUSE_TIME*100|0)+'%':'';
       bui.textContent='بۆمب: '+t+' چرکە'+prog;
       if(bomb.timer<10)bui.style.color='#ff6644';else bui.style.color='#ffcc66';
-      // show defuse button when near
-      if(P.alive&&Math.hypot(P.x-bomb.x,P.y-bomb.y)<1.6){
+      /* FIX: the defuse button is only for touch devices */
+      if(P.alive&&document.body.classList.contains('touch')&&Math.hypot(P.x-bomb.x,P.y-bomb.y)<1.6){
         bb.style.display='flex';bb.textContent='پووچەڵ';
       }else bb.style.display='none';
     }else if(bomb.state==='carried'){
@@ -1130,6 +1422,12 @@ function hud(){
     }else{
       bui.style.display='none';bb.style.display='none';
     }
+  }else if(gameMode===4&&state==='play'){
+    const out=Math.hypot(P.x-BR.cx,P.y-BR.cy)>BR.r;
+    bui.style.display='block';bui.className='hud plant';bb.style.display='none';
+    bui.style.color=out?'#ff6644':'#8fb0ff';
+    const last=BR.phase>=ZONE_PHASES.length-1&&BR.mode==='wait';
+    bui.textContent=out?'لە دەرەوەی بازنەیت! بگەڕێوە ناوەوە':last?'دوایین بازنە':(BR.mode==='wait'?'بچووکبوونەوە لە ':'بازنە بچووک دەبێتەوە ')+Math.ceil(Math.max(0,BR.timer))+' چرکە';
   }else{bui.style.display='none';bb.style.display='none'}
 
   // killfeed
@@ -1139,7 +1437,7 @@ function hud(){
 
 
 /* ========== WI-FI MULTIPLAYER ========== */
-const NET={ws:null,id:0,team:'A',ok:false,sendT:0,respawnT:0,attacker:0,names:{},players:[],limit:15};
+const NET={ws:null,id:0,team:'A',ok:false,sendT:0,respawnT:0,attacker:0,names:{},players:[],limit:15,room:'1111'};
 function netSend(o){if(NET.ws&&NET.ws.readyState===1){try{NET.ws.send(JSON.stringify(o))}catch(e){}}}
 function myRel(t){return t===NET.team?'A':'B'}
 function netSpawn(){
@@ -1148,6 +1446,7 @@ function netSpawn(){
   P.x=sp[0];P.y=sp[1];P.a=NET.team==='A'?-Math.PI/2:Math.PI/2;
   P.hp=100;P.alive=true;P.mag=WEAPONS.map(w=>w.mag);P.res=WEAPONS.map(w=>w.res);P.w=1;P.cool=0;P.reload=0;
   NET.attacker=0;NET.respawnT=0;
+  resetInput();
 }
 function netDied(){
   NET.respawnT=3;
@@ -1197,10 +1496,9 @@ function netTick(dt){
   }
 }
 function netOnMsg(m){
-  const mid=NET.id;
   if(m.t==='welcome'){
     NET.id=m.id;NET.team=m.team;NET.room=m.room;NET.limit=m.limit||15;NET.ok=true;
-    gameMode=3;bots=[];particles=[];killFeed=[];
+    useArena();gameMode=3;bots=[];particles=[];killFeed=[];
     P.kills=0;P.deaths=0;matchTime=0;
     netScore(m.score);netSpawn();netSyncPlayers(m.players);
     state='play';$('menu').style.display='none';$('matchEnd').style.display='none';
@@ -1230,7 +1528,7 @@ function netOnMsg(m){
     if(m.killer===NET.id){P.kills++;sfxKill()}
     netInfo();
   }else if(m.t==='end'){
-    netScore(m.score);state='matchEnd';
+    netScore(m.score);state='matchEnd';unlockPointer();
     $('endTitle').textContent=m.winner===NET.team?'سەرکەوتن!':'شکست...';
     $('endScore').textContent=score.A+' : '+score.B;
     $('again').textContent='دەرچوون';
@@ -1252,6 +1550,7 @@ function leaveNet(){
   const sel=document.querySelector('#modeRow .opt.sel');gameMode=sel?+sel.dataset.m:0;
   $('netinfo').style.display='none';$('again').textContent='یارییەکی تر';
   $('matchEnd').style.display='none';$('menu').style.display='flex';say('','');
+  unlockPointer();
   state='menu';
 }
 function netConnect(){
@@ -1265,7 +1564,9 @@ function netConnect(){
   netStatus('پەیوەندی دەکرێت...');
   initAudio();
   let ws;
-  try{ws=new WebSocket('ws://'+addr+'/ws')}catch(e){netStatus('ناونیشانەکە هەڵەیە');return}
+  /* FIX: use wss:// when the page itself is https:// */
+  const proto=(location.protocol==='https:')?'wss://':'ws://';
+  try{ws=new WebSocket(proto+addr+'/ws')}catch(e){netStatus('ناونیشانەکە هەڵەیە');return}
   NET.ws=ws;
   let opened=false;
   ws.onopen=()=>{opened=true;ws.send(JSON.stringify({t:'join',room,name}))};
@@ -1312,6 +1613,7 @@ $('modeRow').addEventListener('click',e=>{
 });
 $('start').addEventListener('click',()=>{startMatch()});
 $('again').addEventListener('click',()=>{
+  unlockPointer();
   if(gameMode===3){leaveNet();return}
   $('matchEnd').style.display='none';
   $('menu').style.display='flex';
@@ -1322,5 +1624,6 @@ $('again').addEventListener('click',()=>{
 window.__ks={P,score,startMatch,fire,NET,get bots(){return bots},get state(){return state},get gm(){return gameMode}};
 })();
 </script>
+
 </body>
 </html>
